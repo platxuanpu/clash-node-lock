@@ -8,9 +8,18 @@ import Foundation
 let STATE_FILE = NSHomeDirectory() + "/.clash-node-lock/state.json"
 let PID_FILE   = NSHomeDirectory() + "/.clash-node-lock/daemon.pid"
 let BAR_PID_FILE = NSHomeDirectory() + "/.clash-node-lock/menubar.pid"
-let PROJECT_DIR = NSHomeDirectory() + "/clash-node-lock"
 let PYTHON = "/usr/bin/python3"
 let REFRESH_SEC: TimeInterval = 3.0
+
+// Detect project directory: .app bundle or ~/clash-node-lock
+func detectProjectDir() -> String {
+    let bundlePath = Bundle.main.bundlePath
+    if bundlePath.contains(".app") {
+        return bundlePath + "/Contents/Resources"
+    }
+    return NSHomeDirectory() + "/clash-node-lock"
+}
+let PROJECT_DIR = detectProjectDir()
 
 // ── 单实例保护 ──
 func isAnotherInstanceRunning() -> Bool {
@@ -39,6 +48,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var countryLabel: NSMenuItem!
     var subLabel: NSMenuItem!
     var controlItem: NSMenuItem!
+    var confirmItem: NSMenuItem!
+    var countdownItem: NSMenuItem!
+    var nextNodeItem: NSMenuItem!
+    var refreshItem: NSMenuItem!
     var timer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -70,6 +83,27 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         subLabel = NSMenuItem(title: "订阅: 未知", action: nil, keyEquivalent: "")
         subLabel.isEnabled = false
         menu.addItem(subLabel)
+        
+        // 切换相关信息（仅 needs_switch 时显示）
+        countdownItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        countdownItem.isHidden = true
+        menu.addItem(countdownItem)
+        
+        nextNodeItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        nextNodeItem.isHidden = true
+        menu.addItem(nextNodeItem)
+        
+        confirmItem = NSMenuItem(title: "✅ 确认切换", action: #selector(confirmSwitchAction), keyEquivalent: "")
+        confirmItem.target = self
+        confirmItem.isHidden = true
+        menu.addItem(confirmItem)
+        
+        menu.addItem(NSMenuItem.separator())
+        
+        // 刷新按钮
+        refreshItem = NSMenuItem(title: "🔄 刷新延迟", action: #selector(refreshDelay), keyEquivalent: "r")
+        refreshItem.target = self
+        menu.addItem(refreshItem)
         
         menu.addItem(NSMenuItem.separator())
         
@@ -128,6 +162,27 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self.delayLabel.title = delay.map { "延迟: \($0)ms" } ?? "延迟: -"
             self.countryLabel.title = "出口: \(country)"
             self.subLabel.title = "订阅: \(sub)"
+            
+            // 切换相关
+            if status == "needs_switch" {
+                let proposed = json["proposed_node"] as? String ?? "-"
+                let since = json["needs_switch_since"] as? Double ?? 0
+                let timeout = json["auto_switch_timeout_s"] as? Double ?? 600
+                let elapsed = Date().timeIntervalSince1970 - since
+                let remaining = max(0, timeout - elapsed)
+                let mins = Int(remaining) / 60
+                let secs = Int(remaining) % 60
+                
+                self.countdownItem.isHidden = false
+                self.countdownItem.title = "⏱ 自动切换: \(mins)分\(secs)秒后"
+                self.nextNodeItem.isHidden = false
+                self.nextNodeItem.title = "下一个: \(proposed)"
+                self.confirmItem.isHidden = false
+            } else {
+                self.countdownItem.isHidden = true
+                self.nextNodeItem.isHidden = true
+                self.confirmItem.isHidden = true
+            }
             
             if let btn = self.statusItem.button {
                 btn.title = status == "ok" ? "🔒" : "⚠️"
@@ -230,6 +285,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         task.launchPath = PYTHON
         task.arguments = ["-m", "clash_node_lock"]
         task.currentDirectoryPath = PROJECT_DIR
+        var env = ProcessInfo.processInfo.environment
+        env["PYTHONPATH"] = PROJECT_DIR
+        task.environment = env
         task.standardOutput = FileHandle.nullDevice
         task.standardError = FileHandle.nullDevice
         try? task.run()
@@ -245,12 +303,52 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
     
     func confirmSwitch() {
-        // Read state, set confirmed=true, write back
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: STATE_FILE)),
               var json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         json["confirmed"] = true
         if let out = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted]) {
             try? out.write(to: URL(fileURLWithPath: STATE_FILE))
+        }
+    }
+    
+    @objc func confirmSwitchAction() {
+        confirmSwitch()
+    }
+    
+    @objc func refreshDelay() {
+        // Trigger Python to test delays and update state
+        let script = """
+        import json, sys
+        sys.path.insert(0, "\(PROJECT_DIR)")
+        from clash_node_lock.mihomo import MihomoClient
+        from clash_node_lock.checker import get_group_name, DELAY_TEST_URL
+        client = MihomoClient()
+        gn = get_group_name()
+        delays = client.test_delays(gn, DELAY_TEST_URL)
+        from pathlib import Path
+        sf = Path.home() / '.clash-node-lock/state.json'
+        s = json.loads(sf.read_text())
+        cur = s.get('current_node','')
+        if cur in delays:
+            s['current_delay_ms'] = delays[cur]
+        s['last_refresh'] = __import__('time').time()
+        json.dump(s, open(sf, 'w'), ensure_ascii=False, indent=2)
+        print('OK')
+        """
+        let task = Process()
+        task.launchPath = PYTHON
+        task.arguments = ["-c", script]
+        task.currentDirectoryPath = PROJECT_DIR
+        var env = ProcessInfo.processInfo.environment
+        env["PYTHONPATH"] = PROJECT_DIR
+        task.environment = env
+        task.standardOutput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
+        try? task.run()
+        
+        // Update immediately after a short delay
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+            self.updateStatus()
         }
     }
 }
