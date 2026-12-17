@@ -34,13 +34,22 @@ MIN_ACCEPTABLE_DELAY_MS = 300  # 低于此延迟保持不变
 # ── 配置加载 ──
 
 def load_config() -> dict:
-    """加载配置文件，合并默认值。"""
+    """加载配置文件，始终返回含默认值的完整配置。"""
+    cfg = dict(DEFAULT_CONFIG)
     if CONFIG_FILE.exists():
         try:
-            return json.loads(CONFIG_FILE.read_text())
+            cfg.update(json.loads(CONFIG_FILE.read_text()))
         except Exception:
             pass
-    return {}
+    return cfg
+
+# 默认配置常量
+DEFAULT_CONFIG = {
+    "target_keywords": DEFAULT_KEYWORDS,
+    "group_name": DEFAULT_GROUP_NAME,
+    "delay_threshold_ms": DEFAULT_DELAY_THRESHOLD,
+    "auto_switch_timeout_s": DEFAULT_AUTO_SWITCH_TIMEOUT,
+}
 
 
 def get_group_name() -> str:
