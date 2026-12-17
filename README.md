@@ -8,7 +8,7 @@
 
 | 平台 | 双击运行 | 说明 |
 |---|---|---|
-| 🍎 macOS | `ClashNodeLock.command` | 双击即可，菜单栏出现 🔒 |
+| 🍎 macOS | [源码包](https://github.com/platxuanpu/clash-node-lock/releases/latest) | 下载解压，双击 `ClashNodeLock.command` |
 | 🪟 Windows | `install.bat` | 右键 → 另存为 → 双击 |
 | 🐧 Linux | `git clone` | 见下方命令 |
 
