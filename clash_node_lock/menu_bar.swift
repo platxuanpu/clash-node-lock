@@ -7,9 +7,28 @@ import Foundation
 
 let STATE_FILE = NSHomeDirectory() + "/.clash-node-lock/state.json"
 let PID_FILE   = NSHomeDirectory() + "/.clash-node-lock/daemon.pid"
+let BAR_PID_FILE = NSHomeDirectory() + "/.clash-node-lock/menubar.pid"
 let PROJECT_DIR = NSHomeDirectory() + "/clash-node-lock"
 let PYTHON = "/usr/bin/python3"
 let REFRESH_SEC: TimeInterval = 3.0
+
+// ── 单实例保护 ──
+func isAnotherInstanceRunning() -> Bool {
+    if let pidStr = try? String(contentsOfFile: BAR_PID_FILE, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+       let pid = Int32(pidStr), pid > 0 {
+        // Check if process exists AND is our menu bar app
+        if kill(pid, 0) == 0 { return true }
+    }
+    return false
+}
+
+if isAnotherInstanceRunning() {
+    print("Another instance already running, exiting.")
+    exit(0)
+}
+
+// Write our PID
+try? String(ProcessInfo.processInfo.processIdentifier).write(toFile: BAR_PID_FILE, atomically: true, encoding: .utf8)
 
 class AppDelegate: NSObject, NSApplicationDelegate {
     var statusItem: NSStatusItem!
@@ -60,13 +79,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(guiItem)
         
         menu.addItem(NSMenuItem.separator())
-        menu.addItem(NSMenuItem(title: "退出", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: "退出", action: #selector(quitApp), keyEquivalent: "q"))
         
         statusItem.menu = menu
         
         updateStatus()
         timer = Timer.scheduledTimer(timeInterval: REFRESH_SEC, target: self,
                                       selector: #selector(updateStatus), userInfo: nil, repeats: true)
+    }
+    
+    @objc func quitApp() {
+        // Clean up PID file before quitting
+        try? FileManager.default.removeItem(atPath: BAR_PID_FILE)
+        NSApplication.shared.terminate(nil)
     }
 
     @objc func updateStatus() {
@@ -130,13 +155,66 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
     
     @objc func openGUI() {
+        // Show native NSAlert directly (has window server access from menu bar app)
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.messageText = "Clash Node Lock 控制面板"
+            
+            // Read status
+            var running = "STOPPED"
+            if self.isDaemonRunning() { running = "RUNNING" }
+            
+            var st = "?", node = "-", delay = "-", ip = "-"
+            if let data = try? Data(contentsOf: URL(fileURLWithPath: STATE_FILE)),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                st = json["status"] as? String ?? "?"
+                node = json["current_node"] as? String ?? "-"
+                delay = String(describing: json["current_delay_ms"] ?? "-")
+                ip = json["last_verified_country"] as? String ?? "-"
+            }
+            
+            alert.informativeText = """
+            守护进程: \(running)
+            状态: \(st)
+            节点: \(node)
+            延迟: \(delay)ms
+            出口 IP: \(ip)
+            """
+            alert.alertStyle = .informational
+            alert.addButton(withTitle: "▶ 启动守护")
+            alert.addButton(withTitle: "⏹ 停止守护")
+            alert.addButton(withTitle: "关闭")
+            
+            let response = alert.runModal()
+            if response == .alertFirstButtonReturn {
+                // Start daemon
+                if !self.isDaemonRunning() {
+                    self.startDaemon()
+                }
+            } else if response == .alertSecondButtonReturn {
+                // Stop daemon
+                self.stopDaemon()
+            }
+        }
+    }
+    
+    func startDaemon() {
         let task = Process()
         task.launchPath = PYTHON
-        task.arguments = ["-m", "clash_node_lock", "--gui"]
+        task.arguments = ["-m", "clash_node_lock"]
         task.currentDirectoryPath = PROJECT_DIR
         task.standardOutput = FileHandle.nullDevice
         task.standardError = FileHandle.nullDevice
         try? task.run()
+    }
+    
+    func stopDaemon() {
+        if isDaemonRunning() {
+            if let pidStr = try? String(contentsOfFile: PID_FILE, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+               let pid = Int32(pidStr) {
+                kill(pid, SIGTERM)
+            }
+        }
     }
 }
 
