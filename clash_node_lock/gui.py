@@ -1,7 +1,6 @@
-"""
-Clash Taiwan Guardian — GUI 控制面板。
+"""Clash Node Lock - GUI control panel.
 
-tkinter 窗口，macOS 自带，零外部依赖。
+tkinter window, macOS built-in, zero external dependencies.
 """
 
 from __future__ import annotations

@@ -1,7 +1,6 @@
-"""
-Clash Taiwan Guardian — 节点检测与切换逻辑。
+"""Clash Node Lock - node check and switch logic.
 
-所有可配置项从 ~/.clash-node-lock/config.json 读取。
+All configurable options read from ~/.clash-node-lock/config.json.
 """
 
 from __future__ import annotations
