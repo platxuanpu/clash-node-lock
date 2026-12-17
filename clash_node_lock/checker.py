@@ -170,3 +170,52 @@ def switch_to(client: MihomoClient, node_name: str, group_name: str | None = Non
     except Exception as e:
         log(f"切换失败: → {node_name}, error={e}")
         return False
+
+
+# ── 订阅名称 ──
+
+def get_subscription_name() -> str:
+    """从 Clash Verge profiles.yaml 读取当前订阅名称。"""
+    profiles_path = Path.home() / "Library" / "Application Support" / \
+        "io.github.clash-verge-rev.clash-verge-rev" / "profiles.yaml"
+    try:
+        text = profiles_path.read_text(encoding="utf-8")
+        # 找 current: <uid>
+        current_uid = ""
+        for line in text.splitlines():
+            if line.startswith("current:"):
+                current_uid = line.split(":", 1)[1].strip()
+                break
+        if not current_uid:
+            return "未知"
+
+        # 找 items 列表中 uid 匹配的 name
+        lines = text.splitlines()
+        in_item = False
+        for i, line in enumerate(lines):
+            if f"uid: {current_uid}" in line:
+                # 往后找 name:
+                for j in range(i, min(i + 5, len(lines))):
+                    if lines[j].strip().startswith("name:"):
+                        name = lines[j].split(":", 1)[1].strip()
+                        if name and name != "null":
+                            return name
+                        return "未命名订阅"
+        return "未知"
+    except Exception:
+        return "未知"
+
+
+# ── 状态中文化 ──
+
+def status_cn(status: str) -> str:
+    """英文状态码转中文。"""
+    mapping = {
+        "ok": "✅ 正常",
+        "needs_switch": "⚠️ 需要切换",
+        "switched": "🔄 已切换",
+        "error": "❌ 错误",
+        "RUNNING": "🟢 运行中",
+        "STOPPED": "⚪ 已停止",
+    }
+    return mapping.get(status, status)

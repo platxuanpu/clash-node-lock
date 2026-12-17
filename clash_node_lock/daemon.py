@@ -26,6 +26,7 @@ from clash_node_lock.checker import (
     get_auto_switch_timeout,
     get_delay_threshold,
     get_group_name,
+    get_subscription_name,
     get_target_keywords,
     is_target_node,
     load_config,
@@ -110,6 +111,7 @@ def run_forever(client: MihomoClient):
         cycle += 1
         now = time.time()
         state = load_state()
+        state["subscription_name"] = get_subscription_name()
         cfg = load_config()
         group_name = cfg.get("group_name", group_name)
         delay_thresh = get_delay_threshold()
@@ -277,6 +279,7 @@ def run_forever(client: MihomoClient):
                         save_state(state)
                 else:
                     state.update(status="ok", current_node=current, current_delay_ms=delay, last_check=now)
+                    state["subscription_name"] = get_subscription_name()
                     if now - state.get("last_ip_check", 0) > IP_CHECK_INTERVAL_S:
                         country = check_exit_ip()
                         state["last_ip_check"] = now

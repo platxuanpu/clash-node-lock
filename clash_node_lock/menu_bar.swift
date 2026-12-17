@@ -37,6 +37,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var nodeLabel: NSMenuItem!
     var delayLabel: NSMenuItem!
     var countryLabel: NSMenuItem!
+    var subLabel: NSMenuItem!
     var controlItem: NSMenuItem!
     var timer: Timer?
 
@@ -65,6 +66,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         countryLabel = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         countryLabel.isEnabled = false
         menu.addItem(countryLabel)
+        
+        subLabel = NSMenuItem(title: "订阅: 未知", action: nil, keyEquivalent: "")
+        subLabel.isEnabled = false
+        menu.addItem(subLabel)
         
         menu.addItem(NSMenuItem.separator())
         
@@ -113,12 +118,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             case "ok":          self.statusLabel.title = "✅ 线路正常"
             case "needs_switch": self.statusLabel.title = "⚠️ 需要切换"
             case "switched":     self.statusLabel.title = "🔄 已切换"
+            case "error":        self.statusLabel.title = "❌ 错误"
             default:             self.statusLabel.title = "状态: \(status)"
             }
             
+            let sub = json["subscription_name"] as? String ?? "未知"
+            
             self.nodeLabel.title = "节点: \(node)"
             self.delayLabel.title = delay.map { "延迟: \($0)ms" } ?? "延迟: -"
-            self.countryLabel.title = "出口 IP: \(country)"
+            self.countryLabel.title = "出口: \(country)"
+            self.subLabel.title = "订阅: \(sub)"
             
             if let btn = self.statusItem.button {
                 btn.title = status == "ok" ? "🔒" : "⚠️"
@@ -158,27 +167,36 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Show native NSAlert directly (has window server access from menu bar app)
         DispatchQueue.main.async {
             let alert = NSAlert()
-            alert.messageText = "Clash Node Lock 控制面板"
+            alert.messageText = "🔒 Clash Node Lock 控制面板"
             
             // Read status
-            var running = "STOPPED"
-            if self.isDaemonRunning() { running = "RUNNING" }
+            var running = "⚪ 已停止"
+            if self.isDaemonRunning() { running = "🟢 运行中" }
             
-            var st = "?", node = "-", delay = "-", ip = "-"
+            var st = "❓ 未知", node = "-", delay = "-", ip = "-", sub = "未知"
             if let data = try? Data(contentsOf: URL(fileURLWithPath: STATE_FILE)),
                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                st = json["status"] as? String ?? "?"
+                let rawSt = json["status"] as? String ?? "?"
+                switch rawSt {
+                case "ok": st = "✅ 线路正常"
+                case "needs_switch": st = "⚠️ 需要切换"
+                case "switched": st = "🔄 已切换"
+                case "error": st = "❌ 错误"
+                default: st = rawSt
+                }
                 node = json["current_node"] as? String ?? "-"
                 delay = String(describing: json["current_delay_ms"] ?? "-")
                 ip = json["last_verified_country"] as? String ?? "-"
+                sub = json["subscription_name"] as? String ?? "未知"
             }
             
             alert.informativeText = """
             守护进程: \(running)
             状态: \(st)
+            订阅: \(sub)
             节点: \(node)
             延迟: \(delay)ms
-            出口 IP: \(ip)
+            出口: \(ip)
             """
             alert.alertStyle = .informational
             alert.addButton(withTitle: "▶ 启动守护")
@@ -187,12 +205,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             
             let response = alert.runModal()
             if response == .alertFirstButtonReturn {
-                // Start daemon
                 if !self.isDaemonRunning() {
                     self.startDaemon()
                 }
             } else if response == .alertSecondButtonReturn {
-                // Stop daemon
                 self.stopDaemon()
             }
         }
