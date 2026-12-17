@@ -1,21 +1,65 @@
 """
-Clash Taiwan Guardian — Mihomo / Clash Verge API 客户端。
+Clash Node Lock - Mihomo / Clash Verge API client.
 
-通过 Unix socket 与 mihomo 内核通信，不依赖外部依赖。
+通过 Unix socket 与 mihomo 内核通信，零外部依赖。
+支持自动发现 socket 路径（Clash Verge 升级后无需手动配置）。
 """
 
 from __future__ import annotations
 
 import json
+import os
 import socket
 from http.client import HTTPConnection
+from pathlib import Path
+
+
+_SOCKET_CANDIDATES: list[str] | None = None
+
+
+def auto_detect_socket() -> str | None:
+    """自动扫描常见 mihomo Unix socket 路径。"""
+    uid = os.getuid()
+
+    # 1. 标准 Clash Verge Service 路径
+    standard = f"/var/run/clash-verge-service/users/{uid}/verge-mihomo.sock"
+    if os.path.exists(standard):
+        return standard
+
+    # 2. 扫描 TMPDIR 下的 verge-mihomo.sock
+    import glob
+    for pattern in ["/var/folders/**/verge-mihomo.sock",
+                     "/tmp/verge-mihomo.sock",
+                     f"/tmp/verge-mihomo-{uid}.sock"]:
+        matches = glob.glob(pattern, recursive="**" in pattern)
+        for m in matches:
+            if os.path.exists(m):
+                return m
+
+    # 3. 通过 lsof 查找（macOS）
+    try:
+        import subprocess
+        out = subprocess.run(
+            ["lsof", "-c", "verge-mihomo", "-Fn", "-a", "-U"],
+            capture_output=True, text=True, timeout=5
+        )
+        for line in out.stdout.splitlines():
+            if line.startswith("n") and "verge-mihomo.sock" in line:
+                path = line[1:]
+                if os.path.exists(path):
+                    return path
+    except Exception:
+        pass
+
+    return None
 
 
 class MihomoClient:
     """通过 Unix socket 连接 mihomo 的 REST API。"""
 
-    def __init__(self, socket_path: str = "/var/run/clash-verge-service/users/501/verge-mihomo.sock"):
-        self._socket_path = socket_path
+    def __init__(self, socket_path: str | None = None):
+        self._socket_path = socket_path or auto_detect_socket() or (
+            f"/var/run/clash-verge-service/users/{os.getuid()}/verge-mihomo.sock")
 
     def request(self, method: str, path: str, body: dict | None = None) -> dict:
         """发送 HTTP 请求到 mihomo API。"""

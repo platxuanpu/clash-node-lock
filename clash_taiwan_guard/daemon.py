@@ -1,8 +1,8 @@
 """
-Clash Taiwan Guardian — 守护进程主循环。
+Clash Node Lock — 守护进程主循环 v1.1.0
 
-独立运行，不依赖 Hermes cron。
-每 5 分钟检查线路状态，确保固定在台湾节点。
+独立运行，零外部依赖。
+配置从 ~/.clash-node-lock/config.json 读取。
 """
 
 from __future__ import annotations
@@ -15,344 +15,329 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
 
 from clash_taiwan_guard.checker import (
-    AUTO_SWITCH_TIMEOUT_S,
-    DELAY_THRESHOLD_MS,
     DELAY_TEST_URL,
-    GROUP_NAME,
     IP_CHECK_INTERVAL_S,
     LOG_FILE,
     STATE_FILE,
     check_exit_ip,
-    filter_taiwan,
-    find_best_taiwan,
-    is_taiwan_node,
+    filter_target,
+    find_best_node,
+    get_auto_switch_timeout,
+    get_delay_threshold,
+    get_group_name,
+    get_socket_path,
+    get_target_keywords,
+    is_target_node,
+    load_config,
     log,
     switch_to,
 )
 from clash_taiwan_guard.mihomo import MihomoClient
 
+__version__ = "1.1.0"
 CHECK_INTERVAL_S = 300
-__version__ = "1.0.0"
+MIN_SWITCH_INTERVAL_S = 1800  # 30min 最小切换间隔（非紧急）
 
 
 def _unlink(path: Path):
-    try:
-        path.unlink()
-    except FileNotFoundError:
-        pass
+    try: path.unlink()
+    except FileNotFoundError: pass
 
 
 def load_state() -> dict:
     if STATE_FILE.exists():
-        try:
-            return json.loads(open(STATE_FILE).read())
-        except Exception:
-            pass
+        try: return json.loads(STATE_FILE.read_text())
+        except Exception: pass
     return {"status": "ok", "history": []}
 
 
-def save_state(state: dict):
+def save_state(s: dict):
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    with open(STATE_FILE, "w") as f:
-        json.dump(state, f, ensure_ascii=False, indent=2)
+    STATE_FILE.write_text(json.dumps(s, ensure_ascii=False, indent=2))
 
 
-def get_notification_body(state: dict) -> Optional[str]:
-    """生成通知文本。正常时返回 None。"""
-    status = state.get("status", "ok")
-    reason = state.get("reason", "")
+def notify(title: str, body: str):
+    subprocess.run(["osascript", "-e",
+        f'display notification "{body}" with title "{title}" sound name "default"'],
+        capture_output=True, timeout=5)
 
-    if status == "switched":
-        to_node = state.get("switched_to", "?")
-        auto = state.get("auto_switched", False)
-        label = "自动" if auto else "已确认"
-        return f"✅ {label}切换: → {to_node}"
 
-    if status != "needs_switch":
+def _notif(state: dict) -> str | None:
+    s = state.get("status", "")
+    if s == "switched":
+        a = "自动" if state.get("auto_switched") else "已确认"
+        return f"✅ {a}切换: → {state.get('switched_to','?')}"
+    if s != "needs_switch": return None
+    cur = state.get("current_node","?")
+    prop = state.get("proposed_node","?")
+    pd = state.get("proposed_delay_ms","?")
+    r = state.get("reason","")
+    if r == "non_target": return f"⚠️ 线路漂移！{cur} 非目标区域\n→ {prop} ({pd}ms)"
+    if r == "group_gone": return f"⚠️ 订阅切换！代理组已变化\n→ {prop} ({pd}ms)"
+    if r == "high_delay": return f"⚠️ {cur} {state.get('current_delay_ms','?')}ms → {prop} ({pd}ms)"
+    if r == "node_dead": return f"⚠️ 节点失效 {cur} → {prop} ({pd}ms)"
+    return f"⚠️ {cur} → {prop}"
+
+
+def auto_detect_group(client: MihomoClient) -> str | None:
+    """自动找最大的 Selector 组。"""
+    try:
+        data = client.get("/group")
+        groups = data.get("proxies", data) if isinstance(data, dict) else data
+        if isinstance(groups, dict): groups = list(groups.values())
+        best, best_n = None, 0
+        for g in (groups if isinstance(groups, list) else []):
+            if isinstance(g, dict) and g.get("type") == "Selector":
+                n = len(g.get("all", []))
+                if n > best_n:
+                    best, best_n = g["name"], n
+        return best
+    except Exception:
         return None
 
-    current = state.get("current_node", "?")
-    proposed = state.get("proposed_node", "?")
-    proposed_delay = state.get("proposed_delay_ms", "?")
 
-    if reason == "non_taiwan":
-        return (
-            f"⚠️ 线路漂移！当前 {current} 非台湾节点。\n"
-            f"建议切换: {proposed}（延迟 {proposed_delay}ms）\n"
-            f"10 分钟内无回复将自动切换。"
-        )
-    elif reason == "high_delay":
-        delay = state.get("current_delay_ms", "?")
-        return (
-            f"⚠️ 节点质量下降！{current} 延迟 {delay}ms。\n"
-            f"建议切换: {proposed}（延迟 {proposed_delay}ms）\n"
-            f"10 分钟内无回复将自动切换。"
-        )
-    elif reason == "node_dead":
-        return (
-            f"⚠️ 节点失效！{current} 无响应。\n"
-            f"建议切换: {proposed}（延迟 {proposed_delay}ms）\n"
-            f"10 分钟内无回复将自动切换。"
-        )
-    return f"⚠️ 需要切换节点: {current} → {proposed}"
-
-
-def send_notification(title: str, body: str):
-    """macOS 系统通知。使用 subprocess 安全传参。"""
-    subprocess.run(
-        [
-            "osascript", "-e",
-            f'display notification "{body}"'
-            f' with title "{title}"'
-            f' sound name "default"'
-        ],
-        capture_output=True,
-        timeout=5,
-    )
+def can_switch(state: dict, now: float) -> bool:
+    r = state.get("reason", "")
+    if r in ("non_target", "node_dead", "group_gone"):
+        return True  # 紧急，立即切
+    last = max(state.get("switched_at", 0),
+               *(h.get("time_ts", 0) for h in state.get("history", [])))
+    return not last or now - last >= MIN_SWITCH_INTERVAL_S
 
 
 def run_forever(client: MihomoClient):
-    """主循环：正常时静默；异常时通知 + 超时自动切换。"""
-    log("Clash Taiwan Guardian started (v" + __version__ + ")")
+    cfg = load_config()
+    log(f"Clash Node Lock v{__version__} start | region: {cfg.get('target_keywords')} | group: {cfg.get('group_name')}")
     start_time = time.time()
-    cycle_count = 0
+    cycle = 0
+    group_name = cfg.get("group_name", "🔰节点选择")
 
     while True:
-        cycle_count += 1
+        cycle += 1
         now = time.time()
         state = load_state()
+        cfg = load_config()
+        group_name = cfg.get("group_name", group_name)
+        delay_thresh = get_delay_threshold()
+        auto_timeout = get_auto_switch_timeout()
 
         try:
-            group = client.get_group(GROUP_NAME)
-            current = group.get("now", "")
-            all_nodes = group.get("all", [])
-            tw_nodes = filter_taiwan(all_nodes)
+            # ── 检测代理组是否存在 ──
+            group_exists = True
+            try:
+                gdata = client.get_group(group_name)
+            except Exception:
+                group_exists = False
 
-            if not tw_nodes:
-                log("无台湾节点可用，跳过本轮")
+            if not group_exists:
+                # 订阅被换了！自动发现新组
+                log(f"代理组 '{group_name}' 不存在，自动发现...")
+                new_group = auto_detect_group(client)
+                if new_group:
+                    log(f"自动选择新代理组: {new_group}")
+                    group_name = new_group
+                    gdata = client.get_group(group_name)
+                else:
+                    log("无法找到任何 Selector 组，跳过本轮")
+                    time.sleep(CHECK_INTERVAL_S)
+                    continue
+
+            current = gdata.get("now", "")
+            all_nodes = gdata.get("all", [])
+            target_nodes = filter_target(all_nodes)
+
+            if not target_nodes:
+                log(f"目标区域无匹配节点 (keywords={cfg.get('target_keywords')})")
                 time.sleep(CHECK_INTERVAL_S)
                 continue
 
-            # ── 状态: 刚完成切换，验证 ──
+            # ── 检测订阅更新（节点列表变化，当前节点丢失） ──
+            if current and current not in ("DIRECT", "REJECT") and current not in all_nodes:
+                log(f"订阅更新: {current} 不再存在")
+                best, best_d = find_best_node(client, target_nodes, "", group_name, delay_threshold=delay_thresh)
+                if best:
+                    state["previous_node"] = current
+                    switch_to(client, best, group_name)
+                    state.update(status="switched", switched_to=best, switched_at=now,
+                                 auto_switched=True, reason="group_gone")
+                    save_state(state)
+                    notify("Clash Node Lock", f"🔄 订阅变化，已重锁: {best}")
+                time.sleep(CHECK_INTERVAL_S)
+                continue
+
+            # ════════════════════════════════════════
+            #  状态机
+            # ════════════════════════════════════════
+
             if state.get("status") == "switched":
-                new_node = state.get("switched_to", "")
-                if current == new_node:
+                if current == state.get("switched_to", ""):
                     state["status"] = "ok"
                     state["last_switch_success"] = now
-                    state["history"].append({
-                        "time": datetime.now(timezone.utc).isoformat(),
-                        "from": state.get("previous_node", "?"),
-                        "to": new_node,
-                        "reason": state.get("reason", ""),
-                        "trigger": "auto" if state.get("auto_switched") else "user",
-                    })
-                    log(f"切换验证通过: {new_node}")
-                    notify = get_notification_body(state)
-                    if notify:
-                        send_notification("Clash Taiwan Guardian", notify)
-                else:
-                    log(f"切换未生效: 期望 {new_node}, 实际 {current}")
+                    state.setdefault("history", []).append({
+                        "time": datetime.now(timezone.utc).isoformat(), "time_ts": now,
+                        "from": state.get("previous_node","?"),
+                        "to": state.get("switched_to","?"),
+                        "reason": state.get("reason",""),
+                        "trigger": "auto" if state.get("auto_switched") else "user"})
+                    n = _notif(state)
+                    if n: notify("Clash Node Lock", n)
                 save_state(state)
                 time.sleep(CHECK_INTERVAL_S)
                 continue
 
-            # ── 状态: 等待确认 ──
             if state.get("status") == "needs_switch":
-                elapsed = now - state.get("needs_switch_since", now)
+                reason = state.get("reason", "")
+                # 紧急情况直接切，不等
+                if reason in ("non_target", "group_gone", "node_dead"):
+                    prop = state.get("proposed_node", "")
+                    if prop and prop != current:
+                        state["previous_node"] = current
+                        ok = switch_to(client, prop, group_name)
+                        state.update(status="switched" if ok else "error",
+                                     switched_to=prop if ok else current,
+                                     switched_at=now, auto_switched=True)
+                    else:
+                        state["status"] = "ok"
+                    save_state(state)
+                    time.sleep(CHECK_INTERVAL_S)
+                    continue
 
                 if state.get("confirmed"):
-                    proposed = state.get("proposed_node", "")
-                    if proposed and proposed != current:
+                    prop = state.get("proposed_node", "")
+                    if prop and prop != current:
                         state["previous_node"] = current
-                        ok = switch_to(client, proposed)
-                        if ok:
-                            state["status"] = "switched"
-                            state["switched_to"] = proposed
-                            state["switched_at"] = now
-                            state["auto_switched"] = False
-                        else:
-                            state["status"] = "error"
-                            state["last_error"] = f"切换到 {proposed} 失败"
+                        ok = switch_to(client, prop, group_name)
+                        state.update(status="switched" if ok else "error",
+                                     switched_to=prop if ok else current,
+                                     switched_at=now, auto_switched=False)
                     else:
                         state["status"] = "ok"
                     save_state(state)
                     time.sleep(CHECK_INTERVAL_S)
                     continue
 
-                elif elapsed > AUTO_SWITCH_TIMEOUT_S:
-                    proposed = state.get("proposed_node", "")
-                    if proposed and proposed != current:
+                elapsed = now - state.get("needs_switch_since", now)
+                if elapsed > auto_timeout:
+                    prop = state.get("proposed_node", "")
+                    if prop and prop != current:
                         state["previous_node"] = current
-                        ok = switch_to(client, proposed)
-                        if ok:
-                            state["status"] = "switched"
-                            state["switched_to"] = proposed
-                            state["switched_at"] = now
-                            state["auto_switched"] = True
-                            log(f"超时自动切换: {current} → {proposed}")
-                        else:
-                            state["status"] = "error"
+                        ok = switch_to(client, prop, group_name)
+                        state.update(status="switched" if ok else "error",
+                                     switched_to=prop if ok else current,
+                                     switched_at=now, auto_switched=True)
+                        log(f"超时自动切换: {current} → {prop}")
                     else:
                         state["status"] = "ok"
                     save_state(state)
                     time.sleep(CHECK_INTERVAL_S)
                     continue
-                else:
-                    # 每 30 分钟重发提醒
-                    last_notif = state.get("last_notification", 0)
-                    if now - last_notif > 1800 and not state.get("notified_reminder"):
-                        notify = get_notification_body(state)
-                        if notify:
-                            send_notification("Clash Taiwan Guardian ⏳", notify)
-                        state["notified_reminder"] = True
-                        state["last_notification"] = now
-                        save_state(state)
-                    time.sleep(CHECK_INTERVAL_S)
-                    continue
 
-            # ── 状态: 正常 → 检查 ──
-            if not is_taiwan_node(current):
-                best, best_delay = find_best_taiwan(client, tw_nodes, current)
-                state["status"] = "needs_switch"
-                state["reason"] = "non_taiwan"
-                state["current_node"] = current
-                state["needs_switch_since"] = now
-                state["proposed_node"] = best
-                state["proposed_delay_ms"] = best_delay
-                state["confirmed"] = False
-                state["notified_reminder"] = False
-                state["last_notification"] = now
-                state["taiwan_available"] = len(tw_nodes)
+                # 等待中，30min 重发提醒
+                if now - state.get("last_notification", 0) > 1800 and not state.get("notified_reminder"):
+                    n = _notif(state)
+                    if n: notify("Clash Node Lock ⏳", n)
+                    state["notified_reminder"] = True
+                    state["last_notification"] = now
+                    save_state(state)
+                time.sleep(CHECK_INTERVAL_S)
+                continue
+
+            # ── 正常状态：检查 ──
+
+            if not is_target_node(current):
+                best, best_d = find_best_node(client, target_nodes, current, group_name, delay_threshold=delay_thresh)
+                state.update(status="needs_switch", reason="non_target",
+                             current_node=current, needs_switch_since=now,
+                             proposed_node=best, proposed_delay_ms=best_d,
+                             confirmed=False, notified_reminder=False,
+                             last_notification=now)
                 save_state(state)
-                notify = get_notification_body(state)
-                if notify:
-                    send_notification("Clash Taiwan Guardian ⚠️", notify)
-                log(f"⚠️ 线路漂移: {current} 非台湾, 建议 {best}")
+                n = _notif(state)
+                if n: notify("Clash Node Lock ⚠️", n)
+                log(f"⚠️ 漂移: {current} → {best}")
 
             else:
-                delays = client.test_delays(GROUP_NAME, DELAY_TEST_URL)
+                delays = client.test_delays(group_name, DELAY_TEST_URL)
                 delay = delays.get(current)
+                need, reason = False, ""
+                if delay is None:
+                    need, reason = True, "node_dead"
+                elif delay > delay_thresh:
+                    need, reason = True, "high_delay"
 
-                if delay is None or delay > DELAY_THRESHOLD_MS:
-                    best, best_delay = find_best_taiwan(client, tw_nodes, current, delays)
-                    if best and best != current:
-                        reason = "node_dead" if delay is None else "high_delay"
-                        state["status"] = "needs_switch"
-                        state["reason"] = reason
-                        state["current_node"] = current
-                        state["current_delay_ms"] = delay
-                        state["needs_switch_since"] = now
-                        state["proposed_node"] = best
-                        state["proposed_delay_ms"] = best_delay
-                        state["confirmed"] = False
-                        state["notified_reminder"] = False
-                        state["last_notification"] = now
+                if need:
+                    best, best_d = find_best_node(client, target_nodes, current, group_name,
+                                                   delays=delays, delay_threshold=delay_thresh)
+                    if best and best != current and can_switch({"reason": reason, "history": state.get("history", [])}, now):
+                        state.update(status="needs_switch", reason=reason,
+                                     current_node=current, current_delay_ms=delay,
+                                     needs_switch_since=now, proposed_node=best,
+                                     proposed_delay_ms=best_d, confirmed=False,
+                                     notified_reminder=False, last_notification=now)
                         save_state(state)
-                        notify = get_notification_body(state)
-                        if notify:
-                            send_notification("Clash Taiwan Guardian ⚠️", notify)
-                        log(f"⚠️ {reason}: {current} delay={delay}, 建议 {best} delay={best_delay}")
+                        n = _notif(state)
+                        if n: notify("Clash Node Lock ⚠️", n)
+                        log(f"⚠️ {reason}: {current} d={delay} → {best} d={best_d}")
                     else:
-                        state["status"] = "ok"
-                        state["current_node"] = current
-                        state["current_delay_ms"] = delay
-                        state["last_check"] = now
+                        state.update(status="ok", current_node=current, current_delay_ms=delay, last_check=now)
                         save_state(state)
                 else:
-                    state["status"] = "ok"
-                    state["current_node"] = current
-                    state["current_delay_ms"] = delay
-                    state["last_check"] = now
-                    last_ip = state.get("last_ip_check", 0)
-                    if now - last_ip > IP_CHECK_INTERVAL_S:
+                    state.update(status="ok", current_node=current, current_delay_ms=delay, last_check=now)
+                    if now - state.get("last_ip_check", 0) > IP_CHECK_INTERVAL_S:
                         country = check_exit_ip()
                         state["last_ip_check"] = now
                         state["last_verified_country"] = country
-                        if country != "TW" and country != "UNKNOWN":
-                            log(f"⚠️ 出口 IP 国家异常: {country}（期望 TW）")
                     save_state(state)
 
         except Exception as e:
-            log(f"守护循环异常: {e}")
-            try:
-                save_state(state)
-            except Exception:
-                pass
+            log(f"异常: {e}")
+            try: save_state(state)
+            except Exception: pass
 
-        if cycle_count % 60 == 0:
-            uptime_s = now - start_time
-            h = int(uptime_s / 3600)
-            m = int((uptime_s % 3600) / 60)
-            log(f"心跳: cycle={cycle_count}, uptime={h}h{m}m, node={current}")
+        if cycle % 60 == 0:
+            h = int((now - start_time) / 3600)
+            m = int(((now - start_time) % 3600) / 60)
+            log(f"心跳 #{cycle} up={h}h{m}m node={current}")
 
         time.sleep(CHECK_INTERVAL_S)
 
 
 def main():
     import argparse
+    p = argparse.ArgumentParser(description="Clash Node Lock")
+    p.add_argument("--version", action="store_true")
+    p.add_argument("--status", action="store_true")
+    p.add_argument("--stop", action="store_true")
+    p.add_argument("--gui", action="store_true")
+    a = p.parse_args()
 
-    parser = argparse.ArgumentParser(description="Clash Taiwan Guardian")
-    parser.add_argument("--version", action="store_true", help="显示版本")
-    parser.add_argument("--status", action="store_true", help="显示当前状态")
-    parser.add_argument("--stop", action="store_true", help="停止守护进程")
-    parser.add_argument("--socket", default="/var/run/clash-verge-service/users/501/verge-mihomo.sock",
-                        help="mihomo Unix socket 路径")
+    if a.version:
+        print(f"Clash Node Lock v{__version__}"); return
+    if a.gui:
+        from clash_taiwan_guard.gui import main as gm; gm(); return
+    if a.status:
+        print(json.dumps({"config": load_config(), "state": load_state()}, ensure_ascii=False, indent=2)); return
 
-    args = parser.parse_args()
-
-    if args.version:
-        print(f"Clash Taiwan Guardian v{__version__}")
+    pf = Path.home() / ".clash-node-lock/daemon.pid"
+    if a.stop:
+        if pf.exists():
+            try: os.kill(int(pf.read_text().strip()), signal.SIGTERM); print("已停止")
+            except (ValueError, ProcessLookupError): _unlink(pf); print("未在运行")
+        else: print("无 PID 文件")
         return
+    if pf.exists():
+        try: os.kill(int(pf.read_text().strip()), 0); print("已在运行"); return
+        except (ValueError, ProcessLookupError): _unlink(pf)
 
-    if args.status:
-        state = load_state()
-        print(json.dumps(state, ensure_ascii=False, indent=2))
-        return
+    pf.write_text(str(os.getpid()))
+    def cleanup(*_): _unlink(pf); sys.exit(0)
+    signal.signal(signal.SIGTERM, cleanup); signal.signal(signal.SIGINT, cleanup)
 
-    pid_file = Path.home() / ".clash-taiwan-guard/daemon.pid"
-
-    if args.stop:
-        if pid_file.exists():
-            try:
-                pid = int(pid_file.read_text().strip())
-                os.kill(pid, signal.SIGTERM)
-                print(f"已发送终止信号到 PID {pid}")
-            except (ValueError, ProcessLookupError):
-                print("守护进程未在运行")
-                _unlink(pid_file)
-        else:
-            print("未找到 PID 文件")
-        return
-
-    # 检查是否已在运行
-    if pid_file.exists():
-        try:
-            pid = int(pid_file.read_text().strip())
-            os.kill(pid, 0)
-            print(f"守护进程已在运行 (PID {pid})")
-            return
-        except (ValueError, ProcessLookupError):
-            _unlink(pid_file)
-
-    pid = os.getpid()
-    pid_file.write_text(str(pid))
-
-    def cleanup(signum, frame):
-        _unlink(pid_file)
-        log("守护进程已停止")
-        sys.exit(0)
-
-    signal.signal(signal.SIGTERM, cleanup)
-    signal.signal(signal.SIGINT, cleanup)
-
-    client = MihomoClient(args.socket)
-    try:
-        run_forever(client)
-    finally:
-        _unlink(pid_file)
+    client = MihomoClient(get_socket_path())
+    try: run_forever(client)
+    finally: _unlink(pf)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.platxuanpu.clashtaiwan</string>
+    <string>com.platxuanpu.clashnodelock</string>
     <key>ProgramArguments</key>
     <array>
         <string>/usr/bin/python3</string>
@@ -14,14 +14,7 @@
     <true/>
     <key>KeepAlive</key>
     <true/>
-    <key>StandardOutPath</key>
-    <string>/tmp/clash-taiwan-guard.log</string>
-    <key>StandardErrorPath</key>
-    <string>/tmp/clash-taiwan-guard.err</string>
-    <key>EnvironmentVariables</key>
-    <dict>
-        <key>PATH</key>
-        <string>/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin</string>
-    </dict>
+    <key>WorkingDirectory</key>
+    <string>/Users/kaiser/clash-taiwan-guard</string>
 </dict>
 </plist>

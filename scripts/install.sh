@@ -1,76 +1,71 @@
 #!/usr/bin/env bash
-# Clash Taiwan Guardian — 一键安装脚本
+# Clash Node Lock - one-click installer
 set -euo pipefail
 
 REPO="platxuanpu/clash-taiwan-guard"
 INSTALL_DIR="$HOME/clash-taiwan-guard"
 LAUNCH_AGENT_DIR="$HOME/Library/LaunchAgents"
-PLIST_NAME="com.platxuanpu.clashtaiwan.plist"
+PLIST_NAME="com.platxuanpu.clashnodelock.plist"
 
-echo "🇹🇼 Clash Taiwan Guardian 安装"
-echo "=============================="
+echo "🔒 Clash Node Lock Installer"
+echo "============================"
 echo ""
 
-# 1. 安装/更新
 if [ -d "$INSTALL_DIR" ]; then
-    echo "📦 更新已有安装..."
+    echo "Updating..."
     cd "$INSTALL_DIR"
-    if command -v git &>/dev/null; then
-        git pull 2>/dev/null || echo "    (git pull failed, using existing files)"
-    fi
+    git pull 2>/dev/null || echo "  (no git, using existing files)"
 else
-    echo "📥 下载..."
-    if command -v git &>/dev/null; then
-        git clone "https://github.com/$REPO.git" "$INSTALL_DIR" 2>/dev/null || {
-            echo "    git clone failed, trying tarball..."
-            mkdir -p "$INSTALL_DIR"
-            curl -fsSL "https://codeload.github.com/$REPO/tar.gz/main" | tar xz -C "$INSTALL_DIR" --strip-components=1
-        }
-    else
+    echo "Downloading..."
+    git clone "https://github.com/$REPO.git" "$INSTALL_DIR" 2>/dev/null || {
         mkdir -p "$INSTALL_DIR"
         curl -fsSL "https://codeload.github.com/$REPO/tar.gz/main" | tar xz -C "$INSTALL_DIR" --strip-components=1
-    fi
+    }
 fi
+echo "OK: $INSTALL_DIR"
 
-echo "✅ 文件就绪: $INSTALL_DIR"
+# Stop old daemon
+PID_FILE="$HOME/.clash-node-lock/daemon.pid"
+[ -f "$PID_FILE" ] && kill "$(cat "$PID_FILE")" 2>/dev/null && rm -f "$PID_FILE"
 
-# 2. 停止旧进程
-echo "🛑 停止旧进程..."
-PID_FILE="$HOME/.clash-taiwan-guard/daemon.pid"
-if [ -f "$PID_FILE" ]; then
-    PID=$(cat "$PID_FILE" 2>/dev/null || true)
-    if [ -n "$PID" ]; then
-        kill "$PID" 2>/dev/null || true
-        echo "   已停止 PID $PID"
-    fi
-    rm -f "$PID_FILE"
-fi
+# Unload old LaunchAgent (from old name)
+OLD_PLIST="$LAUNCH_AGENT_DIR/com.platxuanpu.clashtaiwan.plist"
+[ -f "$OLD_PLIST" ] && launchctl unload "$OLD_PLIST" 2>/dev/null || true
 
-# 3. 卸载旧 LaunchAgent（如果存在）
-OLD_PLIST="$LAUNCH_AGENT_DIR/$PLIST_NAME"
-if [ -f "$OLD_PLIST" ]; then
-    launchctl unload "$OLD_PLIST" 2>/dev/null || true
-    echo "   已卸载旧 LaunchAgent"
-fi
-
-# 4. 安装 LaunchAgent
-echo "🚀 安装开机自启..."
+# Install LaunchAgent
 mkdir -p "$LAUNCH_AGENT_DIR"
-cp "$INSTALL_DIR/scripts/$PLIST_NAME" "$OLD_PLIST"
-launchctl load "$OLD_PLIST" 2>/dev/null || true
-echo "✅ LaunchAgent 已安装"
+cat > "$LAUNCH_AGENT_DIR/$PLIST_NAME" << PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.platxuanpu.clashnodelock</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/python3</string>
+        <string>-m</string>
+        <string>clash_taiwan_guard</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>WorkingDirectory</key>
+    <string>$INSTALL_DIR</string>
+</dict>
+</plist>
+PLIST
 
-# 5. 构建 .app
-echo "📱 构建 .app..."
-bash "$INSTALL_DIR/scripts/make_app.sh" 2>/dev/null && {
-    echo "✅ App 已生成: $INSTALL_DIR/dist/ClashTaiwanGuard.app"
-} || echo "⚠️  App 构建跳过（可手动构建）"
+launchctl load "$LAUNCH_AGENT_DIR/$PLIST_NAME" 2>/dev/null || true
+echo "OK: LaunchAgent installed"
+
+# Build .app
+bash "$INSTALL_DIR/scripts/make_app.sh" 2>/dev/null && echo "App: $INSTALL_DIR/dist/ClashNodeLock.app" || true
 
 echo ""
-echo "═══════════════════════════════════════"
-echo "  ✅ Clash Taiwan Guardian 安装完成！"
-echo ""
-echo "  守护进程已启动并设为开机自启。"
-echo "  双击 $INSTALL_DIR/dist/ClashTaiwanGuard.app 启动"
-echo "  运行 python3 -m clash_taiwan_guard --status 查看状态"
-echo "═══════════════════════════════════════"
+echo "============================"
+echo "  Clash Node Lock installed!"
+echo "  GUI: $INSTALL_DIR/dist/ClashNodeLock.app"
+echo "  Status: python3 -m clash_taiwan_guard --status"
+echo "============================"

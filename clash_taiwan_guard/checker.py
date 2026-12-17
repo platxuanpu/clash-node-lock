@@ -1,5 +1,7 @@
 """
 Clash Taiwan Guardian — 节点检测与切换逻辑。
+
+所有可配置项从 ~/.clash-taiwan-guard/config.json 读取。
 """
 
 from __future__ import annotations
@@ -8,44 +10,82 @@ import json
 import time
 import urllib.request
 from pathlib import Path
-from typing import Optional
 
 from .mihomo import MihomoClient
 
-# ── 配置 ──────────────────────────────────────
-GROUP_NAME = "🔰节点选择"
-DELAY_THRESHOLD_MS = 500          # 超过此延迟视为质量差
-MIN_ACCEPTABLE_DELAY_MS = 300     # 低于此延迟保持不动
-AUTO_SWITCH_TIMEOUT_S = 600       # 10 分钟不确认自动切换
-IP_CHECK_INTERVAL_S = 1800        # 30 分钟检查一次出口 IP
-DELAY_TEST_URL = "https://www.google.com"
-IP_CHECK_TIMEOUT_S = 10
-TAIWAN_KEYWORDS = ["台湾", "台灣", "taiwan", "tw", "🇹🇼"]
-
-_STATE_DIR = Path.home() / ".clash-taiwan-guard"
+# ── 路径 ──
+_STATE_DIR = Path.home() / ".clash-node-lock"
 _STATE_DIR.mkdir(parents=True, exist_ok=True)
 
 STATE_FILE = _STATE_DIR / "state.json"
 LOG_FILE = _STATE_DIR / "guard.log"
+CONFIG_FILE = _STATE_DIR / "config.json"
 
+# ── 默认值 ──
+DEFAULT_GROUP_NAME = "🔰节点选择"
+DEFAULT_KEYWORDS = ["台湾", "台灣", "Taiwan", "TW", "🇹🇼"]
+DEFAULT_DELAY_THRESHOLD = 500
+DEFAULT_AUTO_SWITCH_TIMEOUT = 600
+DELAY_TEST_URL = "https://www.google.com"
+IP_CHECK_INTERVAL_S = 1800
+IP_CHECK_TIMEOUT_S = 10
+MIN_ACCEPTABLE_DELAY_MS = 300  # 低于此延迟保持不变
+
+
+# ── 配置加载 ──
+
+def load_config() -> dict:
+    """加载配置文件，合并默认值。"""
+    if CONFIG_FILE.exists():
+        try:
+            return json.loads(CONFIG_FILE.read_text())
+        except Exception:
+            pass
+    return {}
+
+
+def get_group_name() -> str:
+    return load_config().get("group_name", DEFAULT_GROUP_NAME)
+
+
+def get_target_keywords() -> list[str]:
+    return load_config().get("target_keywords", DEFAULT_KEYWORDS)
+
+
+def get_delay_threshold() -> int:
+    return load_config().get("delay_threshold_ms", DEFAULT_DELAY_THRESHOLD)
+
+
+def get_auto_switch_timeout() -> int:
+    return load_config().get("auto_switch_timeout_s", DEFAULT_AUTO_SWITCH_TIMEOUT)
+
+
+def get_socket_path() -> str:
+    return load_config().get("socket_path",
+        "/var/run/clash-verge-service/users/501/verge-mihomo.sock")
+
+
+# ── 日志 ──
 
 def log(msg: str):
-    """追加一行日志。"""
     ts = time.strftime("%Y-%m-%d %H:%M:%S")
     with open(LOG_FILE, "a") as f:
         f.write(f"[{ts}] {msg}\n")
 
 
-def is_taiwan_node(name: str) -> bool:
-    return any(kw in name for kw in TAIWAN_KEYWORDS)
+# ── 节点匹配 ──
+
+def is_target_node(name: str) -> bool:
+    return any(kw in name for kw in get_target_keywords())
 
 
-def filter_taiwan(nodes: list[str]) -> list[str]:
-    return [n for n in nodes if is_taiwan_node(n)]
+def filter_target(nodes: list[str]) -> list[str]:
+    return [n for n in nodes if is_target_node(n)]
 
+
+# ── IP 检测 ──
 
 def check_exit_ip() -> str:
-    """返回出口 IP 的国家代码，如 TW/US/UNKNOWN。"""
     ip = None
     for url in ["https://ifconfig.me", "https://api.ipify.org"]:
         try:
@@ -63,12 +103,11 @@ def check_exit_ip() -> str:
         f"https://ipapi.co/{ip}/country/",
     ]:
         try:
-            req = urllib.request.Request(service, headers={"User-Agent": "clash-tw-guard/1.0"})
+            req = urllib.request.Request(service, headers={"User-Agent": "clash-guard/1.0"})
             resp = urllib.request.urlopen(req, timeout=IP_CHECK_TIMEOUT_S)
             data = resp.read().decode().strip()
             if len(data) == 2 and data.isalpha():
                 return data
-            # Try parsing as JSON
             cc = json.loads(data).get("countryCode", "")
             if len(cc) == 2:
                 return cc
@@ -77,49 +116,49 @@ def check_exit_ip() -> str:
     return "UNKNOWN"
 
 
-def find_best_taiwan(
+# ── 节点选择 ──
+
+def find_best_node(
     client: MihomoClient,
     nodes: list[str],
     current: str,
+    group_name: str | None = None,
     delays: dict[str, int] | None = None,
-) -> tuple[Optional[str], int]:
-    """找出延迟最低且低于阈值的台湾节点。
-    
-    可传入已获取的 delays 避免重复 API 调用。
-    """
+    delay_threshold: int | None = None,
+) -> tuple[str | None, int]:
+    """找出延迟最低且在阈值内的目标区域节点。"""
     if not nodes:
         return None, 0
 
+    gn = group_name or get_group_name()
+    thr = delay_threshold if delay_threshold is not None else get_delay_threshold()
+
     if delays is None:
-        delays = client.test_delays(GROUP_NAME, DELAY_TEST_URL)
+        delays = client.test_delays(gn, DELAY_TEST_URL)
     if not delays:
         return None, 0
 
-    # 过滤台湾节点
-    tw_delays = {n: d for n, d in delays.items() if is_taiwan_node(n)}
-    if not tw_delays:
+    target_delays = {n: d for n, d in delays.items() if is_target_node(n)}
+    if not target_delays:
         return None, 0
 
-    sorted_nodes = sorted(tw_delays.items(), key=lambda x: x[1])
+    sorted_nodes = sorted(target_delays.items(), key=lambda x: x[1])
 
-    # 如果当前节点延迟可接受，保持不变
-    if current in tw_delays and tw_delays[current] <= MIN_ACCEPTABLE_DELAY_MS:
-        return current, tw_delays[current]
+    if current in target_delays and target_delays[current] <= MIN_ACCEPTABLE_DELAY_MS:
+        return current, target_delays[current]
 
-    # 找最好的
     for name, delay in sorted_nodes:
-        if delay <= DELAY_THRESHOLD_MS:
+        if delay <= thr:
             return name, delay
 
-    # 都超阈值，返回延迟最低的
     best = sorted_nodes[0]
     return best[0], best[1]
 
 
-def switch_to(client: MihomoClient, node_name: str) -> bool:
-    """切换节点并验证。"""
+def switch_to(client: MihomoClient, node_name: str, group_name: str | None = None) -> bool:
     try:
-        client.switch_node(GROUP_NAME, node_name)
+        gn = group_name or get_group_name()
+        client.switch_node(gn, node_name)
         log(f"切换成功: → {node_name}")
         return True
     except Exception as e:
