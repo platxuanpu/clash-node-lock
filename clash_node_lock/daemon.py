@@ -245,6 +245,7 @@ def run_forever(client: MihomoClient):
                 state.update(status="needs_switch", reason="non_target",
                              current_node=current, needs_switch_since=now,
                              proposed_node=best, proposed_delay_ms=best_d,
+                             auto_switch_timeout_s=auto_timeout,
                              confirmed=False, notified_reminder=False,
                              last_notification=now)
                 save_state(state)
@@ -268,8 +269,9 @@ def run_forever(client: MihomoClient):
                         state.update(status="needs_switch", reason=reason,
                                      current_node=current, current_delay_ms=delay,
                                      needs_switch_since=now, proposed_node=best,
-                                     proposed_delay_ms=best_d, confirmed=False,
-                                     notified_reminder=False, last_notification=now)
+                                     proposed_delay_ms=best_d, auto_switch_timeout_s=auto_timeout,
+                                     confirmed=False, notified_reminder=False,
+                                     last_notification=now)
                         save_state(state)
                         n = _notif(state)
                         if n: notify("Clash Node Lock ⚠️", n)

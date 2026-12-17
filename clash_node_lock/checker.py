@@ -132,7 +132,13 @@ def find_best_node(
     delays: dict[str, int] | None = None,
     delay_threshold: int | None = None,
 ) -> tuple[str | None, int]:
-    """找出延迟最低且在阈值内的目标区域节点。"""
+    """找出延迟最低且在阈值内的目标区域节点。
+    
+    选择策略：
+    - 当前节点延迟可接受（≤MIN_ACCEPTABLE_DELAY_MS）时保持不变
+    - 仅推荐延迟比当前节点低 30% 以上的节点
+    - 确保推荐节点确实在目标区域内
+    """
     if not nodes:
         return None, 0
 
@@ -144,32 +150,73 @@ def find_best_node(
     if not delays:
         return None, 0
 
-    target_delays = {n: d for n, d in delays.items() if is_target_node(n)}
+    target_delays = {n: d for n, d in delays.items() if is_target_node(n) and isinstance(d, int) and d > 0}
     if not target_delays:
         return None, 0
 
     sorted_nodes = sorted(target_delays.items(), key=lambda x: x[1])
 
-    if current in target_delays and target_delays[current] <= MIN_ACCEPTABLE_DELAY_MS:
-        return current, target_delays[current]
+    # 当前节点延迟足够好，保持不变
+    cur_delay = target_delays.get(current, 999999)
+    if cur_delay <= MIN_ACCEPTABLE_DELAY_MS:
+        return current, cur_delay
 
-    for name, delay in sorted_nodes:
-        if delay <= thr:
-            return name, delay
+    # 找出延迟在阈值内的节点
+    acceptable = [(n, d) for n, d in sorted_nodes if d <= thr]
+    if not acceptable:
+        # 所有节点都超阈值，选最低的
+        best = sorted_nodes[0]
+        return best[0], best[1]
 
-    best = sorted_nodes[0]
+    # 如果当前节点也在可接受范围内，仅当新节点延迟低 30% 以上才推荐切换
+    if current in target_delays and cur_delay <= thr:
+        best_name, best_delay = acceptable[0]
+        if best_delay < cur_delay * 0.7 and best_name != current:
+            return best_name, best_delay
+        # 没有明显更优的，保持当前
+        return current, cur_delay
+
+    # 当前节点不在可接受范围，选最优
+    best = acceptable[0]
     return best[0], best[1]
 
 
-def switch_to(client: MihomoClient, node_name: str, group_name: str | None = None) -> bool:
+def _find_switchable_groups(client: MihomoClient, node_name: str) -> list[str]:
+    """找出所有包含指定节点的可切换代理组（Selector 和 URLTest）。"""
     try:
-        gn = group_name or get_group_name()
-        client.switch_node(gn, node_name)
-        log(f"切换成功: → {node_name}")
-        return True
-    except Exception as e:
-        log(f"切换失败: → {node_name}, error={e}")
-        return False
+        data = client.get("/group")
+        groups = data.get("proxies", data) if isinstance(data, dict) else data
+        if isinstance(groups, dict): groups = list(groups.values())
+        result = []
+        for g in (groups if isinstance(groups, list) else []):
+            if isinstance(g, dict) and g.get("type") in ("Selector", "URLTest"):
+                all_nodes = g.get("all", [])
+                if node_name in all_nodes and g.get("name"):
+                    result.append(g["name"])
+        return result
+    except Exception:
+        return []
+
+
+def switch_to(client: MihomoClient, node_name: str, group_name: str | None = None) -> bool:
+    """切换节点：同时切换所有包含该节点的 Selector/URLTest 组，保持线路一致。"""
+    gn = group_name or get_group_name()
+    # 找出所有需要切换的组
+    groups_to_switch = _find_switchable_groups(client, node_name)
+    if gn not in groups_to_switch:
+        groups_to_switch.append(gn)
+
+    success = True
+    for gname in groups_to_switch:
+        try:
+            client.switch_node(gname, node_name)
+            log(f"切换 [{gname}] → {node_name}")
+        except Exception as e:
+            log(f"切换失败 [{gname}] → {node_name}, error={e}")
+            # URLTest 组可能不支持手动切换，忽略错误
+            if "URLTest" not in str(e):
+                success = False
+    return success
 
 
 # ── 订阅名称 ──
