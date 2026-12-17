@@ -56,12 +56,6 @@ def save_state(s: dict):
     STATE_FILE.write_text(json.dumps(s, ensure_ascii=False, indent=2))
 
 
-def notify(title: str, body: str):
-    subprocess.run(["osascript", "-e",
-        f'display notification "{body}" with title "{title}" sound name "default"'],
-        capture_output=True, timeout=5)
-
-
 def _notif(state: dict) -> str | None:
     s = state.get("status", "")
     if s == "switched":
