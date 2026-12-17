@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+APP="$(cd "$(dirname "$0")/../.." && pwd)"
+RES="$APP/Contents/Resources"
+export PYTHONPATH="$RES:$PYTHONPATH"
+cd "$RES"
+xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
+/usr/bin/python3 -m clash_node_lock &
+sleep 1
+/usr/bin/python3 -m clash_node_lock --gui

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+cd "$(dirname "$0")/../Resources"
+export PYTHONPATH="$(pwd):$PYTHONPATH"
+nohup /usr/bin/python3 -m clash_node_lock > /tmp/cnl-d.log 2>&1 &
+sleep 2
+/usr/bin/python3 clash_node_lock/gui.py

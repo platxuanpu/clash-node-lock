@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+cd "$(dirname "$0")/../Resources"
+export PYTHONPATH="$(pwd):$PYTHONPATH"
+/usr/bin/python3 -m clash_node_lock > /tmp/cl-node-lock-daemon.log 2>&1 &
+sleep 2
+/usr/bin/python3 -c "from clash_node_lock.gui import main; main()" 2>/tmp/cl-node-lock-gui.log
