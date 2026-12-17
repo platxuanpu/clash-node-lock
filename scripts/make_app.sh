@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build macOS .app bundle (menu bar native app)
+# Build macOS .app bundle for Clash Node Lock
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -10,24 +10,36 @@ CONTENTS="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS/MacOS"
 RESOURCES_DIR="$CONTENTS/Resources"
 
-echo "Building $APP_NAME.app (menu bar)..."
+echo "Building $APP_NAME.app..."
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
-# Compile Swift menu bar binary
+# 1. Compile Swift menu bar binary -> Resources (not main executable)
 echo "  Compiling Swift..."
-xcrun swiftc "$PROJECT_DIR/clash_node_lock/menu_bar.swift" -o "$MACOS_DIR/$APP_NAME" 2>&1
-chmod +x "$MACOS_DIR/$APP_NAME"
-echo "  Binary: $(wc -c < "$MACOS_DIR/$APP_NAME" | tr -d ' ') bytes"
+xcrun swiftc "$PROJECT_DIR/clash_node_lock/menu_bar.swift" \
+  -o "$RESOURCES_DIR/$APP_NAME"Bar 2>&1
+chmod +x "$RESOURCES_DIR/$APP_NAME"Bar
 
-# Info.plist (LSUIElement=1 -> no Dock icon, menu bar only)
-cat > "$CONTENTS/Info.plist" << 'PLIST'
+# Ad-hoc sign the Swift binary
+codesign --force --sign - "$RESOURCES_DIR/$APP_NAME"Bar 2>/dev/null || true
+echo "  Binary: $(wc -c < "$RESOURCES_DIR/$APP_NAME"Bar | tr -d ' ') bytes"
+
+# 2. Main executable = shell script (bypasses Gatekeeper notarization)
+cat > "$MACOS_DIR/$APP_NAME" << 'EXEC'
+#!/usr/bin/env bash
+DIR="$(cd "$(dirname "$0")" && pwd)"
+exec "$DIR/../Resources/ClashNodeLockBar"
+EXEC
+chmod +x "$MACOS_DIR/$APP_NAME"
+
+# 3. Info.plist
+cat > "$CONTENTS/Info.plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key>
-    <string>ClashNodeLock</string>
+    <string>$APP_NAME</string>
     <key>CFBundleIdentifier</key>
     <string>com.platxuanpu.clashnodelock</string>
     <key>CFBundleName</key>
@@ -35,9 +47,9 @@ cat > "$CONTENTS/Info.plist" << 'PLIST'
     <key>CFBundleDisplayName</key>
     <string>Clash Node Lock</string>
     <key>CFBundleVersion</key>
-    <string>1.1.1</string>
+    <string>1.2.0</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.1.1</string>
+    <string>1.2.0</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>LSMinimumSystemVersion</key>
@@ -48,7 +60,7 @@ cat > "$CONTENTS/Info.plist" << 'PLIST'
 </plist>
 PLIST
 
-# Icon
+# 4. Icon
 RESOURCES_DIR="$RESOURCES_DIR" python3 << 'PYICON'
 import struct,zlib,os;from math import sqrt
 out=os.environ.get('RESOURCES_DIR','/tmp')
@@ -71,8 +83,7 @@ for s,sc in [(16,1),(32,1),(32,2),(128,1),(128,2),(256,1),(256,2)]:
 PYICON
 iconutil -c icns "$RESOURCES_DIR/icon.iconset" -o "$RESOURCES_DIR/icon.icns" 2>/dev/null || true
 
-# Ad-hoc code sign + clear quarantine (avoids Gatekeeper "damaged" error)
-codesign --force --deep --sign - "$APP_DIR" 2>/dev/null || true
+# Clear quarantine
 xattr -cr "$APP_DIR" 2>/dev/null || true
 
 echo "Done: $APP_DIR"
