@@ -174,10 +174,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             if self.isDaemonRunning() { running = "🟢 运行中" }
             
             var st = "❓ 未知", node = "-", delay = "-", ip = "-", sub = "未知"
+            var rawSt = "?"
             if let data = try? Data(contentsOf: URL(fileURLWithPath: STATE_FILE)),
                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                let rawSt = json["status"] as? String ?? "?"
-                switch rawSt {
+                let rawStVal = json["status"] as? String ?? "?"
+                rawSt = rawStVal
+                switch rawStVal {
                 case "ok": st = "✅ 线路正常"
                 case "needs_switch": st = "⚠️ 需要切换"
                 case "switched": st = "🔄 已切换"
@@ -199,12 +201,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             出口: \(ip)
             """
             alert.alertStyle = .informational
-            alert.addButton(withTitle: "▶ 启动守护")
-            alert.addButton(withTitle: "⏹ 停止守护")
-            alert.addButton(withTitle: "关闭")
+            if rawSt == "needs_switch" {
+                alert.addButton(withTitle: "✅ 确认切换")
+                alert.addButton(withTitle: "⏹ 停止守护")
+                alert.addButton(withTitle: "关闭")
+            } else {
+                alert.addButton(withTitle: "▶ 启动守护")
+                alert.addButton(withTitle: "⏹ 停止守护")
+                alert.addButton(withTitle: "关闭")
+            }
             
             let response = alert.runModal()
-            if response == .alertFirstButtonReturn {
+            if rawSt == "needs_switch" && response == .alertFirstButtonReturn {
+                // Confirm switch: write confirmed=true to state.json
+                self.confirmSwitch()
+            } else if response == .alertFirstButtonReturn {
                 if !self.isDaemonRunning() {
                     self.startDaemon()
                 }
@@ -230,6 +241,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                let pid = Int32(pidStr) {
                 kill(pid, SIGTERM)
             }
+        }
+    }
+    
+    func confirmSwitch() {
+        // Read state, set confirmed=true, write back
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: STATE_FILE)),
+              var json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        json["confirmed"] = true
+        if let out = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted]) {
+            try? out.write(to: URL(fileURLWithPath: STATE_FILE))
         }
     }
 }
