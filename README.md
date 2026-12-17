@@ -53,6 +53,17 @@ python -m clash_node_lock --stop       # 停止
 - Clash Verge / mihomo
 - 零 pip 依赖
 
+## 🔧 常见问题
+
+### macOS 提示「已损坏，无法打开」
+
+这是 Gatekeeper 拦截未签名应用。右键（或 Control+点击）`ClashNodeLock.app` → **打开** → 在弹窗中点击「打开」即可。
+
+或终端运行：
+```bash
+xattr -cr ~/clash-node-lock/dist/ClashNodeLock.app
+```
+
 ## 📄 License
 
 MIT © platxuanpu

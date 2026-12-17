@@ -71,4 +71,8 @@ for s,sc in [(16,1),(32,1),(32,2),(128,1),(128,2),(256,1),(256,2)]:
 PYICON
 iconutil -c icns "$RESOURCES_DIR/icon.iconset" -o "$RESOURCES_DIR/icon.icns" 2>/dev/null || true
 
+# Ad-hoc code sign + clear quarantine (avoids Gatekeeper "damaged" error)
+codesign --force --deep --sign - "$APP_DIR" 2>/dev/null || true
+xattr -cr "$APP_DIR" 2>/dev/null || true
+
 echo "Done: $APP_DIR"
