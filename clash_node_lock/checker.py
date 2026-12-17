@@ -59,9 +59,7 @@ def get_auto_switch_timeout() -> int:
     return load_config().get("auto_switch_timeout_s", DEFAULT_AUTO_SWITCH_TIMEOUT)
 
 
-def get_socket_path() -> str:
-    return load_config().get("socket_path",
-        "/var/run/clash-verge-service/users/501/verge-mihomo.sock")
+
 
 
 # ── 日志 ──

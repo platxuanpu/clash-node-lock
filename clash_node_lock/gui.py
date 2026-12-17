@@ -23,7 +23,6 @@ CONFIG_DIR = Path.home() / ".clash-node-lock"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 STATE_FILE = CONFIG_DIR / "state.json"
 PID_FILE = CONFIG_DIR / "daemon.pid"
-SOCKET_PATH = "/var/run/clash-verge-service/users/501/verge-mihomo.sock"
 
 DEFAULT_CONFIG = {
     "target_keywords": ["台湾", "台灣", "Taiwan", "TW", "🇹🇼"],
@@ -32,7 +31,6 @@ DEFAULT_CONFIG = {
     "delay_threshold_ms": 500,
     "auto_switch_timeout_s": 600,
     "check_interval_s": 300,
-    "socket_path": SOCKET_PATH,
 }
 
 COUNTRY_PRESETS = {
@@ -83,10 +81,10 @@ def load_state() -> dict:
     return {}
 
 
-def detect_selector_groups(socket_path: str = SOCKET_PATH) -> list[str]:
+def detect_selector_groups() -> list[str]:
     """从 mihomo API 获取所有 Selector 类型代理组名称。"""
     try:
-        client = MihomoClient(socket_path)
+        client = MihomoClient()
         data = client.get("/group")
         groups = data.get("proxies", data) if isinstance(data, dict) else data
         if isinstance(groups, dict):
@@ -266,7 +264,7 @@ class GuardianGUI:
     # ── 代理组检测 ──
 
     def _detect_groups(self):
-        groups = detect_selector_groups(SOCKET_PATH)
+        groups = detect_selector_groups()
         if groups:
             self.group_combo["values"] = groups
             # 选节点数最多的作为默认

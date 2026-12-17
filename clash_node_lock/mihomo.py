@@ -1,8 +1,8 @@
 """
-Clash Node Lock - Mihomo / Clash Verge API client.
+Clash Node Lock - cross-platform Mihomo API client.
 
-通过 Unix socket 与 mihomo 内核通信，零外部依赖。
-支持自动发现 socket 路径（Clash Verge 升级后无需手动配置）。
+macOS/Linux: Unix socket auto-detect
+Windows: TCP http://127.0.0.1:9097
 """
 
 from __future__ import annotations
@@ -10,72 +10,102 @@ from __future__ import annotations
 import json
 import os
 import socket
-from http.client import HTTPConnection
-from pathlib import Path
+import sys
+from http.client import HTTPConnection, HTTPResponse
 
 
-_SOCKET_CANDIDATES: list[str] | None = None
+def _is_unix() -> bool:
+    return sys.platform != "win32"
 
 
-def auto_detect_socket() -> str | None:
-    """自动扫描常见 mihomo Unix socket 路径。"""
-    uid = os.getuid()
+def auto_detect_endpoint() -> tuple[str, int] | str:
+    """Returns (host, port) for TCP or str path for Unix socket."""
+    # 1. TCP: try common external-controller ports (all platforms)
+    for port in (9097, 9090):
+        try:
+            conn = HTTPConnection("127.0.0.1", port, timeout=3)
+            conn.request("GET", "/version")
+            resp = conn.getresponse()
+            if resp.status == 200:
+                conn.close()
+                return ("127.0.0.1", port)
+            conn.close()
+        except Exception:
+            pass
 
-    # 1. 标准 Clash Verge Service 路径
-    standard = f"/var/run/clash-verge-service/users/{uid}/verge-mihomo.sock"
-    if os.path.exists(standard):
-        return standard
+    # 2. Unix socket (macOS/Linux only)
+    if _is_unix():
+        from pathlib import Path
+        uid = os.getuid()
+        candidates = [
+            f"/var/run/clash-verge-service/users/{uid}/verge-mihomo.sock",
+        ]
+        for c in candidates:
+            if Path(c).exists():
+                try:
+                    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    sock.settimeout(3)
+                    sock.connect(c)
+                    sock.close()
+                    return c
+                except Exception:
+                    pass
 
-    # 2. 扫描 TMPDIR 下的 verge-mihomo.sock
-    import glob
-    for pattern in ["/var/folders/**/verge-mihomo.sock",
-                     "/tmp/verge-mihomo.sock",
-                     f"/tmp/verge-mihomo-{uid}.sock"]:
-        matches = glob.glob(pattern, recursive="**" in pattern)
-        for m in matches:
-            if os.path.exists(m):
-                return m
+    return ("127.0.0.1", 9097)  # fallback
 
-    # 3. 通过 lsof 查找（macOS）
-    try:
+
+def notify(title: str, body: str):
+    """Cross-platform notification."""
+    if sys.platform == "darwin":
         import subprocess
-        out = subprocess.run(
-            ["lsof", "-c", "verge-mihomo", "-Fn", "-a", "-U"],
-            capture_output=True, text=True, timeout=5
+        subprocess.run(
+            ["osascript", "-e",
+             f'display notification "{body}" with title "{title}" sound name "default"'],
+            capture_output=True, timeout=5,
         )
-        for line in out.stdout.splitlines():
-            if line.startswith("n") and "verge-mihomo.sock" in line:
-                path = line[1:]
-                if os.path.exists(path):
-                    return path
-    except Exception:
-        pass
-
-    return None
+    elif sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(0, body, title, 0x40)
+        except Exception:
+            pass
+    else:
+        # Linux: try notify-send
+        import subprocess
+        subprocess.run(["notify-send", title, body],
+                       capture_output=True, timeout=5)
 
 
 class MihomoClient:
-    """通过 Unix socket 连接 mihomo 的 REST API。"""
+    """Cross-platform mihomo REST API client."""
 
-    def __init__(self, socket_path: str | None = None):
-        self._socket_path = socket_path or auto_detect_socket() or (
-            f"/var/run/clash-verge-service/users/{os.getuid()}/verge-mihomo.sock")
+    def __init__(self, endpoint=None):
+        ep = endpoint or auto_detect_endpoint()
+        if isinstance(ep, tuple):
+            self._host, self._port = ep
+            self._unix_path = None
+        else:
+            self._host = "localhost"
+            self._port = 0
+            self._unix_path = ep
 
     def request(self, method: str, path: str, body: dict | None = None) -> dict:
-        """发送 HTTP 请求到 mihomo API。"""
-        conn = _UnixHTTPConnection(self._socket_path)
-        headers = {"Host": "localhost"}
         data_bytes = None
+        headers = {"Host": "localhost"}
         if body is not None:
-            data_bytes = json.dumps(body).encode("utf-8")
+            data_bytes = json.dumps(body).encode()
             headers["Content-Type"] = "application/json"
-            headers["Content-Length"] = str(len(data_bytes))
+
+        if self._unix_path:
+            conn = _UnixConnection(self._unix_path)
+        else:
+            conn = HTTPConnection(self._host, self._port, timeout=15)
 
         try:
             conn.request(method, path, body=data_bytes, headers=headers)
             resp = conn.getresponse()
             raw = resp.read()
-            return json.loads(raw.decode("utf-8")) if raw else {}
+            return json.loads(raw.decode()) if raw else {}
         finally:
             conn.close()
 
@@ -85,39 +115,30 @@ class MihomoClient:
     def put(self, path: str, data: dict) -> dict:
         return self.request("PUT", path, data)
 
-    # ── 高级 API ──
-
     def get_group(self, group_name: str) -> dict:
-        """获取代理组详情（含当前节点和全部节点列表）。"""
         from urllib.parse import quote
         return self.get(f"/group/{quote(group_name, safe='')}")
 
     def switch_node(self, group_name: str, node_name: str) -> dict:
-        """切换代理组到指定节点。"""
         from urllib.parse import quote
         return self.put(f"/proxies/{quote(group_name, safe='')}", {"name": node_name})
 
-    def test_delays(self, group_name: str, test_url: str = "https://www.google.com", timeout_ms: int = 5000) -> dict[str, int]:
-        """批量测试代理组下所有节点的延迟。"""
+    def test_delays(self, group_name: str, test_url: str = "https://www.google.com",
+                    timeout_ms: int = 5000) -> dict[str, int]:
         from urllib.parse import quote
         qs = f"url={quote(test_url, safe='')}&timeout={timeout_ms}"
         data = self.get(f"/group/{quote(group_name, safe='')}/delay?{qs}")
-        result = {}
-        for name, delay in data.items():
-            if isinstance(delay, int) and 0 < delay < timeout_ms:
-                result[name] = delay
-        return result
+        return {n: d for n, d in data.items()
+                if isinstance(d, int) and 0 < d < timeout_ms}
 
 
-class _UnixHTTPConnection(HTTPConnection):
-    """HTTPConnection 子类，通过 Unix socket 连接。"""
-
-    def __init__(self, socket_path: str):
+class _UnixConnection(HTTPConnection):
+    def __init__(self, path: str):
         super().__init__("localhost")
-        self._socket_path = socket_path
+        self._path = path
 
     def connect(self):
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         sock.settimeout(15)
-        sock.connect(self._socket_path)
+        sock.connect(self._path)
         self.sock = sock

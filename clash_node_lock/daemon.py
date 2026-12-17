@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import os
 import signal
-import subprocess
 import sys
 import time
 from datetime import datetime, timezone
@@ -27,14 +26,13 @@ from clash_node_lock.checker import (
     get_auto_switch_timeout,
     get_delay_threshold,
     get_group_name,
-    get_socket_path,
     get_target_keywords,
     is_target_node,
     load_config,
     log,
     switch_to,
 )
-from clash_node_lock.mihomo import MihomoClient
+from clash_node_lock.mihomo import MihomoClient, notify
 
 __version__ = "1.1.0"
 CHECK_INTERVAL_S = 300
@@ -323,7 +321,7 @@ def main():
     pf = Path.home() / ".clash-node-lock/daemon.pid"
     if a.stop:
         if pf.exists():
-            try: os.kill(int(pf.read_text().strip()), signal.SIGTERM); print("已停止")
+            try: os.kill(int(pf.read_text().strip()), signal.SIGTERM if hasattr(signal, 'SIGTERM') else signal.SIGINT); print("已停止")
             except (ValueError, ProcessLookupError): _unlink(pf); print("未在运行")
         else: print("无 PID 文件")
         return
@@ -333,9 +331,10 @@ def main():
 
     pf.write_text(str(os.getpid()))
     def cleanup(*_): _unlink(pf); sys.exit(0)
-    signal.signal(signal.SIGTERM, cleanup); signal.signal(signal.SIGINT, cleanup)
+    if hasattr(signal, 'SIGTERM'): signal.signal(signal.SIGTERM, cleanup)
+    signal.signal(signal.SIGINT, cleanup)
 
-    client = MihomoClient(get_socket_path())
+    client = MihomoClient()
     try: run_forever(client)
     finally: _unlink(pf)
 
