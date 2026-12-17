@@ -1,0 +1,30 @@
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "clash-taiwan-guard"
+version = "1.0.0"
+description = "确保 Clash Verge 线路固定在台湾节点的守护进程"
+authors = [{name = "platxuanpu"}]
+license = {text = "MIT"}
+readme = "README.md"
+requires-python = ">=3.9"
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Internet :: Proxy Servers",
+]
+
+[project.scripts]
+clash-taiwan-guard = "clash_taiwan_guard.daemon:main"
+
+[tool.setuptools.packages.find]
+include = ["clash_taiwan_guard*"]
