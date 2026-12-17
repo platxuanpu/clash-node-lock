@@ -8,13 +8,13 @@
     <array>
         <string>/usr/bin/python3</string>
         <string>-m</string>
-        <string>clash_taiwan_guard</string>
+        <string>clash_node_lock</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
     <true/>
     <key>WorkingDirectory</key>
-    <string>/Users/kaiser/clash-taiwan-guard</string>
+    <string>/Users/kaiser/clash-node-lock</string>
 </dict>
 </plist>

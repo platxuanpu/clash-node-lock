@@ -1,7 +1,7 @@
 """
 Clash Taiwan Guardian — 节点检测与切换逻辑。
 
-所有可配置项从 ~/.clash-taiwan-guard/config.json 读取。
+所有可配置项从 ~/.clash-node-lock/config.json 读取。
 """
 
 from __future__ import annotations

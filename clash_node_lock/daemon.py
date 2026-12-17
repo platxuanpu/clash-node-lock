@@ -16,7 +16,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from clash_taiwan_guard.checker import (
+from clash_node_lock.checker import (
     DELAY_TEST_URL,
     IP_CHECK_INTERVAL_S,
     LOG_FILE,
@@ -34,7 +34,7 @@ from clash_taiwan_guard.checker import (
     log,
     switch_to,
 )
-from clash_taiwan_guard.mihomo import MihomoClient
+from clash_node_lock.mihomo import MihomoClient
 
 __version__ = "1.1.0"
 CHECK_INTERVAL_S = 300
@@ -316,7 +316,7 @@ def main():
     if a.version:
         print(f"Clash Node Lock v{__version__}"); return
     if a.gui:
-        from clash_taiwan_guard.gui import main as gm; gm(); return
+        from clash_node_lock.gui import main as gm; gm(); return
     if a.status:
         print(json.dumps({"config": load_config(), "state": load_state()}, ensure_ascii=False, indent=2)); return
 

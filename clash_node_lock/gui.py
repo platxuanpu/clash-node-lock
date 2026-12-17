@@ -17,8 +17,8 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
 
-from clash_taiwan_guard import __version__
-from clash_taiwan_guard.mihomo import MihomoClient
+from clash_node_lock import __version__
+from clash_node_lock.mihomo import MihomoClient
 
 CONFIG_DIR = Path.home() / ".clash-node-lock"
 CONFIG_FILE = CONFIG_DIR / "config.json"
@@ -293,7 +293,7 @@ class GuardianGUI:
         self._save_settings_silent()
         # 启动
         subprocess.Popen(
-            [sys.executable, "-m", "clash_taiwan_guard"],
+            [sys.executable, "-m", "clash_node_lock"],
             cwd=str(Path(__file__).parent.parent),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

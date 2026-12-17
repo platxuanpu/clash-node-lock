@@ -17,8 +17,8 @@ classifiers = [
     "Programming Language :: Python :: 3",
 ]
 [project.scripts]
-clash-node-lock = "clash_taiwan_guard.daemon:main"
-clash-node-lock-gui = "clash_taiwan_guard.gui:main"
+clash-node-lock = "clash_node_lock.daemon:main"
+clash-node-lock-gui = "clash_node_lock.gui:main"
 [tool.setuptools.packages.find]
-include = ["clash_taiwan_guard*"]
+include = ["clash_node_lock*"]
 

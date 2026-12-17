@@ -16,25 +16,25 @@
 ## 安装（macOS）
 
 ```bash
-git clone https://github.com/platxuanpu/clash-taiwan-guard.git ~/clash-taiwan-guard
-cd ~/clash-taiwan-guard
-python3 -m clash_taiwan_guard &
+git clone https://github.com/platxuanpu/clash-node-lock.git ~/clash-node-lock
+cd ~/clash-node-lock
+python3 -m clash_node_lock &
 ```
 
 ## 使用
 
 ```bash
 # 启动守护进程
-python3 -m clash_taiwan_guard
+python3 -m clash_node_lock
 
 # 打开控制面板
-python3 -m clash_taiwan_guard --gui
+python3 -m clash_node_lock --gui
 
 # 查看状态
-python3 -m clash_taiwan_guard --status
+python3 -m clash_node_lock --status
 
 # 停止
-python3 -m clash_taiwan_guard --stop
+python3 -m clash_node_lock --stop
 ```
 
 ## 控制面板

@@ -2,8 +2,8 @@
 # Clash Node Lock - one-click installer
 set -euo pipefail
 
-REPO="platxuanpu/clash-taiwan-guard"
-INSTALL_DIR="$HOME/clash-taiwan-guard"
+REPO="platxuanpu/clash-node-lock"
+INSTALL_DIR="$HOME/clash-node-lock"
 LAUNCH_AGENT_DIR="$HOME/Library/LaunchAgents"
 PLIST_NAME="com.platxuanpu.clashnodelock.plist"
 
@@ -45,7 +45,7 @@ cat > "$LAUNCH_AGENT_DIR/$PLIST_NAME" << PLIST
     <array>
         <string>/usr/bin/python3</string>
         <string>-m</string>
-        <string>clash_taiwan_guard</string>
+        <string>clash_node_lock</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
@@ -67,5 +67,5 @@ echo ""
 echo "============================"
 echo "  Clash Node Lock installed!"
 echo "  GUI: $INSTALL_DIR/dist/ClashNodeLock.app"
-echo "  Status: python3 -m clash_taiwan_guard --status"
+echo "  Status: python3 -m clash_node_lock --status"
 echo "============================"

@@ -20,8 +20,8 @@ cat > "$MACOS_DIR/$APP_NAME" << 'EXEC'
 #!/usr/bin/env bash
 APP_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 PROJECT_DIR="$(dirname "$APP_DIR")"
-cd "$PROJECT_DIR" 2>/dev/null || cd "$HOME/clash-taiwan-guard"
-export PYTHONPATH="$PROJECT_DIR:$HOME/clash-taiwan-guard:$PYTHONPATH"
+cd "$PROJECT_DIR" 2>/dev/null || cd "$HOME/clash-node-lock"
+export PYTHONPATH="$PROJECT_DIR:$HOME/clash-node-lock:$PYTHONPATH"
 exec /usr/bin/python3 main.py --gui
 EXEC
 
